@@ -1,9 +1,10 @@
 import type { Config, Context } from "@netlify/functions"
-import { store, poll, getUserList, migrateLegacy, saveRaid, LOGIN_RE, type Session } from "../lib/radar.mts"
+import { store, poll, getUserList, migrateLegacy, saveRaid, loadHistory, LOGIN_RE } from "../lib/radar.mts"
 
 const json = (d: unknown, status = 200) => Response.json(d, { status, headers: { "cache-control": "no-store" } })
 
 // Zugriff: Twitch-Login (jeder Account hat eigene Daten) oder Sync-Schlüssel (= Besitzer)
+let migrated = false // Altdaten-Umzug nur einmal pro Instanz prüfen
 const tokenCache = new Map<string, { login: string; until: number }>()
 async function twitchLogin(token: string): Promise<string | null> {
   const c = tokenCache.get(token)
@@ -30,28 +31,25 @@ export default async (req: Request, context: Context) => {
   const user = await whoAmI(req)
   if (!user) return json({ error: "unauthorized" }, 401)
   const owner = (Netlify.env.get("ALLOWED_LOGINS") || "").toLowerCase().split(",")[0]?.trim()
-  if (user === owner) await migrateLegacy(user)
+  if (user === owner && !migrated) { await migrateLegacy(user); migrated = true }
 
   const s = store()
   const action = context.params.action
 
   if (req.method === "GET" && action === "state") {
     const list = await getUserList(user)
-    const [liveDoc, avatars, logs, raidLists, prefs] = await Promise.all([
+    const [liveDoc, allAvatars, { logs, raids }, prefs] = await Promise.all([
       s.get("live", { type: "json" }),
-      s.get("avatars", { type: "json" }),
-      Promise.all(list.map(async (l) => [l, ((await s.get("log/" + l, { type: "json" })) as Session[] | null) ?? []] as const)),
-      Promise.all(list.map(async (l) => (await s.list({ prefix: `r/${l}/` })).blobs.map((b) => b.key))),
+      s.get("avatars", { type: "json" }) as Promise<Record<string, string> | null>,
+      loadHistory(list),
       s.get(`u/${user}/prefs`, { type: "json" }),
     ])
-    const keys = [...new Set(raidLists.flat())]
-    const seen = new Set<string>()
-    const raids = (await Promise.all(keys.map((k) => s.get(k, { type: "json" }))))
-      .filter((r: any) => r && !seen.has(r.t + r.to + r.from) && seen.add(r.t + r.to + r.from))
+    // Nur Avatare der eigenen Liste ausliefern, nicht die aller Nutzer
+    const avatars = Object.fromEntries(list.filter((l) => allAvatars?.[l]).map((l) => [l, allAvatars![l]]))
     // Live-Daten nur für die eigene Liste
     const allLive = (liveDoc as any)?.live ?? {}
     const live = { t: (liveDoc as any)?.t ?? 0, live: Object.fromEntries(list.filter((l) => allLive[l]).map((l) => [l, allLive[l]])) }
-    return json({ user, list, live, avatars: avatars ?? {}, logs: Object.fromEntries(logs), raids, prefs: prefs ?? { fav: [], hidden: [] } })
+    return json({ user, list, live, avatars, logs, raids, prefs: prefs ?? { fav: [], hidden: [] } })
   }
 
   if (req.method === "POST" && action === "list") {

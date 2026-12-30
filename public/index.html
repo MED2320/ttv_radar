@@ -9,7 +9,9 @@
 <link rel="manifest" href="/site.webmanifest">
 <meta name="theme-color" content="#0e0e10">
 <title>Streamer Radar</title>
+<meta name="description" content="Sieh auf einen Blick, welche deiner Twitch-Streamer live sind, mit Zuschauerzahlen, Stream-Zeiten und Raids. Läuft auf allen Geräten synchron.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE: nüchtern, taktisch, Radar-Bildschirm
@@ -93,7 +95,7 @@ form.add input{flex:1 1 0}
 .side-h{display:flex;align-items:center;gap:var(--s2);margin:0 0 var(--s3);font-size:18px}
 .side .side-h{margin:var(--s1) var(--s1) var(--s2)}
 .cnt{font:600 12px Inter,sans-serif;color:var(--mute);background:var(--bg);border-radius:999px;padding:2px var(--s2)}
-.offlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.offlist[hidden]{display:none!important}.offlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .offrow{display:flex;align-items:center;gap:var(--s2);padding:var(--s1) var(--s1) var(--s1) var(--s2);border-radius:var(--r);cursor:pointer;opacity:.6}
 .offrow:hover{opacity:1;background:var(--bg)}
 .offrow .ava{width:32px;height:32px;filter:grayscale(.8)}
@@ -121,6 +123,20 @@ form.add input{flex:1 1 0}
 .offrow.hid{opacity:.45}
 .livedot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--live);margin-right:var(--s1);vertical-align:1px}
 .body .x{min-width:32px;padding:0 var(--s1)}
+/* Bedienung: Gruppen auf-/zuklappen, Filter, Platzhalter-Avatare, Handy-Reihenfolge */
+.side-h button.fold{all:unset;display:flex;align-items:center;gap:var(--s2);flex:1;min-height:36px;cursor:pointer;font:inherit}
+.side-h button.fold::before{content:"▾";color:var(--mute);font-size:14px;width:12px;transition:transform .15s}
+.side-h button.fold[aria-expanded=false]::before{transform:rotate(-90deg)}
+.side-h button.fold:focus-visible,.offrow:focus-visible{outline:2px solid var(--acc);outline-offset:1px;border-radius:var(--s1)}
+#sideFilter{width:100%;min-height:40px;padding:var(--s2) var(--s3);margin-bottom:var(--s2);background:var(--bg)}
+.ava.ph{display:inline-flex;align-items:center;justify-content:center;font-weight:800;color:var(--ink);text-transform:uppercase}
+.hello{padding:var(--s6);text-align:center;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}
+.hello h2{margin-bottom:var(--s2)}.hello p{color:var(--mute);margin:0 auto var(--s4);max-width:46ch}
+body.gast #acct,body.gast form.add,body.gast .side,body.gast #refreshBtn,body.gast main>.side-h{display:none}
+@media(min-width:901px){body.gast .wrap{padding-left:clamp(var(--s4),2vw,var(--s6))}}
+@media(max-width:900px){.side{order:0}.tools{width:100%}.tools>button{flex:1}main{scroll-margin-top:var(--s4)}
+  .offrow [data-del],.offrow [data-hide]{display:none!important}
+  .offrow{min-height:48px}.offrow .x{min-height:40px;min-width:36px}}
 @media(prefers-reduced-motion:reduce){.card{transition:none}}
 </style>
 </head>
@@ -160,12 +176,13 @@ form.add input{flex:1 1 0}
 
 
   <div class="layout">
-    <aside class="side" aria-label="Offline-Kanäle">
-      <h3 class="side-h">Live <span class="cnt" id="liveSideCnt"></span></h3>
+    <aside class="side" aria-label="Deine Streamer">
+      <input id="sideFilter" type="search" placeholder="Streamer suchen…" aria-label="Streamer suchen" hidden>
+      <h3 class="side-h"><button type="button" class="fold" data-fold="liveList">Live <span class="cnt" id="liveSideCnt"></span></button></h3>
       <ul class="offlist" id="liveList"></ul>
-      <h3 class="side-h sec-h">Offline <span class="cnt" id="offCnt"></span></h3>
+      <h3 class="side-h sec-h"><button type="button" class="fold" data-fold="offList">Offline <span class="cnt" id="offCnt"></span></button></h3>
       <ul class="offlist" id="offList"></ul>
-      <h3 class="side-h sec-h">Ausgeblendet <span class="cnt" id="hidCnt"></span></h3>
+      <h3 class="side-h sec-h"><button type="button" class="fold" data-fold="hidList">Ausgeblendet <span class="cnt" id="hidCnt"></span></button></h3>
       <ul class="offlist" id="hidList"></ul>
     </aside>
     <main>
@@ -192,6 +209,10 @@ const dur=ms=>{const m=Math.round(ms/60000);return m<60?m+' min':Math.floor(m/60
 const status=t=>$('#statusTxt').textContent=t;
 const thumb=(l,w,h)=>`https://static-cdn.jtvnw.net/previews-ttv/live_user_${l}-${w}x${h}.jpg?t=${Math.floor(Date.now()/120000)}`;
 const live=()=>S.live.live||{};
+const signedIn=()=>!!(syncKey||tw?.token);
+// Avatar oder Anfangsbuchstabe, damit nie ein kaputtes Bild zu sehen ist
+const ava=(l,st='')=>S.avatars[l]?`<img class="ava" alt="" loading="lazy" src="${esc(S.avatars[l])}"${st}>`:`<span class="ava ph" aria-hidden="true"${st}>${esc(l[0])}</span>`;
+const setHTML=(el,h)=>{if(el._h!==h){el._h=h;el.innerHTML=h}};
 
 async function api(action,body){
   const r=await fetch('/api/'+action,{method:body?'POST':'GET',cache:'no-store',
@@ -232,13 +253,14 @@ const prefBtns=l=>`<button class="x star${isFav(l)?' on':''}" data-fav="${esc(l)
   <button class="x eye${isHid(l)?' on':''}" data-hide="${esc(l)}" title="${isHid(l)?'Wieder anzeigen':'Ausblenden'}" aria-label="${isHid(l)?'Wieder anzeigen':'Ausblenden'}">${isHid(l)?'🙈':'👁'}</button>`;
 // Welche Live-Kanäle rechts angezeigt werden (pro Gerät)
 const shown=new Set(LS.get('sr_shown',[]));let loadedOnce=false;
-function toggleShown(l){shown.has(l)?shown.delete(l):shown.add(l);LS.set('sr_shown',[...shown]);render()}
+function toggleShown(l){const on=!shown.has(l);on?shown.add(l):shown.delete(l);LS.set('sr_shown',[...shown]);render();
+  if(on&&innerWidth<=900)document.querySelector(`article.card[data-l="${l}"]`)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
 // Karten werden aktualisiert statt neu gebaut -> offene Chats laden nicht neu
 const openChats=new Set(LS.get('sr_chats',[]));
 function toggleChat(l){openChats.has(l)?openChats.delete(l):openChats.add(l);LS.set('sr_chats',[...openChats]);render()}
 function cardTop(l,s,last,noThumb){return `${s&&!noThumb?`<div class="thumb"><img loading="lazy" alt="" src="${thumb(l,440,248)}">
         <span class="badge">LIVE</span><span class="viewers">👁 ${fmtN(s.viewers)} · ${dur(Date.now()-s.started)}</span></div>`:''}
-      <div class="body"><img class="ava" alt="" src="${esc(S.avatars[l]||'')}">
+      <div class="body">${ava(l)}
         <div style="flex:1"><div class="name">${esc(l)}</div>
         <div class="sub">${s?(noThumb?'👁 '+fmtN(s.viewers)+' · '+dur(Date.now()-s.started)+' · ':'')+esc(s.game)+' – '+esc(s.title):last?'Zuletzt live: '+fmtD(last.end):'Offline'}</div></div>
         ${prefBtns(l)}<button class="x" data-info="${esc(l)}" title="Details" aria-label="Details">ⓘ</button>
@@ -247,7 +269,10 @@ function cardTop(l,s,last,noThumb){return `${s&&!noThumb?`<div class="thumb"><im
         <button type="button" class="pts" data-openchat="${esc(l)}" title="Chat ein-/ausblenden" aria-label="Chat ein-/ausblenden">💬</button>
         <a class="pts" href="https://www.twitch.tv/popout/${esc(l)}/chat?popout=" target="_blank" rel="noopener" title="Kanalpunkte einlösen (Pop-out-Chat)" aria-label="Kanalpunkte einlösen">🪙</a></div>`:''}`}
 function render(){
+  const guest=!signedIn();document.body.classList.toggle('gast',guest);
   const g=$('#grid'),off=$('#offList'),list=S.list,lv=live();
+  if(guest){g.innerHTML='<div class="empty hello"><h2>Wer ist gerade live?</h2><p>Melde dich mit Twitch an. Deine gefolgten Kanäle werden automatisch übernommen und sind auf jedem Gerät gleich.</p><button class="tw" id="helloLogin">Mit Twitch anmelden</button></div>';$('#helloLogin').onclick=twLogin;document.title='Streamer Radar';return}
+  $('#sideFilter').hidden=list.length<8;const fq=$('#sideFilter').value.trim().toLowerCase(),hit=l=>!fq||l.includes(fq);
   const allLive=list.filter(l=>lv[l]&&!isHid(l)).sort((a,b)=>(isFav(b)-isFav(a))||lv[b].viewers-lv[a].viewers);
   if(loadedOnce)for(const l of [...shown])if(!lv[l]||!list.includes(l)){shown.delete(l);LS.set('sr_shown',[...shown])}
   const liveL=allLive.filter(l=>shown.has(l)).sort((a,b)=>(openChats.has(b)-openChats.has(a))||(isFav(b)-isFav(a))||lv[b].viewers-lv[a].viewers);
@@ -258,7 +283,7 @@ function render(){
   // Live-Karten: aktualisieren statt neu bauen (offene Chats bleiben)
   [...g.querySelectorAll('article.card')].forEach(c=>{if(!liveL.includes(c.dataset.l))c.remove()});
   g.querySelector('.empty')?.remove();
-  if(!liveL.length)g.insertAdjacentHTML('afterbegin',`<div class="empty">${!list.length?'Noch keine Streamer. Oben Link oder Namen eintragen.':allLive.length?'Klick links auf einen Live-Kanal, um ihn hier anzuzeigen.':'Gerade ist niemand live.'}</div>`);
+  if(!liveL.length)g.insertAdjacentHTML('afterbegin',`<div class="empty">${!list.length?'Noch keine Streamer. Oben Link oder Namen eintragen.':allLive.length?(innerWidth<=900?'Tipp oben auf einen Live-Kanal':'Klick links auf einen Live-Kanal')+', um ihn hier anzuzeigen.':'Gerade ist niemand live.'}</div>`);
   liveL.forEach((l,i)=>{
     const s=lv[l];
     let c=g.querySelector(`article.card[data-l="${l}"]`);
@@ -273,15 +298,17 @@ function render(){
   });
   // Offline-Liste
   const row=(l,hid,lr)=>{const e=lastEnd(l),s=lv[l];
-    return `<li class="offrow${lr?' liverow':''}${lr&&shown.has(l)?' shown':''}${isFav(l)?' fav':''}${hid?' hid':''}" data-l="${esc(l)}"><img class="ava" alt="" src="${esc(S.avatars[l]||'')}">
+    return `<li class="offrow${lr?' liverow':''}${lr&&shown.has(l)?' shown':''}${isFav(l)?' fav':''}${hid?' hid':''}" data-l="${esc(l)}" tabindex="0">${ava(l)}
       <div class="offtxt"><div class="name">${isFav(l)?'<span class="favmark">★</span> ':''}${esc(l)}</div><div class="sub">${s?'<span class="livedot"></span>'+fmtN(s.viewers)+(lr?' · '+esc(s.game):''):e?'Zuletzt live '+fmtShort(e):'Offline'}</div></div>
       ${prefBtns(l)}<button class="x" data-info="${esc(l)}" title="Details" aria-label="Details">ⓘ</button>
       <button class="x" data-del="${esc(l)}" title="Entfernen" aria-label="Entfernen">✕</button></li>`};
   $('#liveSideCnt').textContent=allLive.length;
-  $('#liveList').innerHTML=allLive.length?allLive.map(l=>row(l,false,true)).join(''):'<li class="note pad">Gerade niemand live.</li>';
-  off.innerHTML=offL.length?offL.map(l=>row(l,false)).join(''):'<li class="note pad">Alle sind live 🔴</li>';
+  const none='<li class="note pad">Kein Treffer.</li>',rows=(a,m,e)=>a.length?(a.filter(hit).map(m).join('')||none):e;
+  document.title=(allLive.length?`(${allLive.length}) `:'')+'Streamer Radar';
+  setHTML($('#liveList'),rows(allLive,l=>row(l,false,true),'<li class="note pad">Gerade niemand live.</li>'));
+  setHTML(off,rows(offL,l=>row(l,false),`<li class="note pad">${list.length?'Alle sind live 🔴':'Noch leer.'}</li>`));
   $('#hidCnt').textContent=hidL.length;
-  $('#hidList').innerHTML=hidL.length?hidL.map(l=>row(l,true)).join(''):'<li class="note pad">Mit 👁 blendest du Streamer aus.</li>';
+  setHTML($('#hidList'),rows(hidL,l=>row(l,true),'<li class="note pad">Mit 👁 blendest du Streamer aus.</li>'));
 }
 const fmtShort=d=>{const t=new Date(d),days=Math.floor((Date.now()-t)/864e5);
   const hm=t.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
@@ -296,7 +323,7 @@ function renderDetail(l){
   const avgAll=done.length?Math.round(done.reduce((a,x)=>a+x.sum/x.n,0)/done.length):0;
   const totalMs=done.reduce((a,x)=>a+((x.end||Date.now())-x.start),0);
   $('#sheet').innerHTML=`<div class="row"><div class="row" style="justify-content:flex-start">
-      <img class="ava" style="width:64px;height:64px" alt="" src="${esc(S.avatars[l]||'')}">
+      ${ava(l,' style="width:64px;height:64px"')}
       <div><h2>${esc(l)}</h2><a href="https://www.twitch.tv/${esc(l)}" target="_blank" rel="noopener">twitch.tv/${esc(l)}</a></div></div>
       <button class="ghost" id="closeP">Schließen</button></div>
     ${s?`<div class="thumb" style="border-radius:10px;overflow:hidden;margin-top:14px"><img alt="" src="${thumb(l,640,360)}"><span class="badge">LIVE</span></div>
@@ -308,6 +335,10 @@ function renderDetail(l){
       <div class="kpi"><b>${done.length}</b><span>Streams geloggt</span></div>
       <div class="kpi"><b>${dur(totalMs)}</b><span>Stream-Zeit gesamt</span></div>
     </div>
+    <div class="row" style="justify-content:flex-start;margin-top:var(--s4)">
+      <button class="ghost" data-fav="${esc(l)}">${isFav(l)?'★ Favorit entfernen':'☆ Als Favorit'}</button>
+      <button class="ghost" data-hide="${esc(l)}">${isHid(l)?'Wieder anzeigen':'Ausblenden'}</button>
+      <button class="ghost" data-del="${esc(l)}">Aus Liste entfernen</button></div>
     <h3>Raids</h3>${raidTable(l)}
     <h3>Streams</h3>
     ${done.length?`<table><tr><th>Start</th><th>Dauer</th><th class="n">Peak</th><th class="n">Ø</th><th class="hide-s">Kategorie</th></tr>
@@ -330,7 +361,7 @@ function raidTable(l){
 let ws=null,joined=new Set();
 const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
 function ircSync(){
-  if(!S.list.length||!syncKey)return;
+  if(!S.list.length||!signedIn())return;
   if(ws&&ws.readyState<2){syncJoins();return}
   ws=new WebSocket('wss://irc-ws.chat.twitch.tv:443');joined=new Set();
   ws.onopen=()=>{ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');ws.send('PASS SCHMOOPIIE');ws.send('NICK justinfan'+Math.floor(Math.random()*9e4+1e4));$('#ircDot').classList.add('on');syncJoins()};
@@ -348,9 +379,9 @@ function ircSync(){
 }
 function syncJoins(){
   if(!ws||ws.readyState!==1)return;
-  const want=new Set(S.list);
+  const want=new Set(S.list),sock=ws;
   const add=[...want].filter(l=>!joined.has(l)),rem=[...joined].filter(l=>!want.has(l));
-  chunks(add,20).forEach((c,i)=>setTimeout(()=>ws.send('JOIN '+c.map(l=>'#'+l).join(',')),i*1200));
+  chunks(add,20).forEach((c,i)=>setTimeout(()=>{if(sock===ws&&ws.readyState===1)ws.send('JOIN '+c.map(l=>'#'+l).join(','))},i*1200));
   if(rem.length)ws.send('PART '+rem.map(l=>'#'+l).join(','));
   joined=want;
 }
@@ -365,10 +396,19 @@ const cardClick=e=>{const fv=e.target.closest('[data-fav]');if(fv){e.stopPropaga
   const cl=e.target.closest('[data-close]');if(cl){e.stopPropagation();toggleShown(cl.dataset.close);return}
   const lr=e.target.closest('.liverow');if(lr&&!e.target.closest('button')){toggleShown(lr.dataset.l);return}
   const oc=e.target.closest('[data-openchat]');if(oc){toggleChat(oc.dataset.openchat);return}if(e.target.closest('[data-dice],.acts,.chatslot'))return;const d=e.target.closest('[data-del]');
-  if(d){e.stopPropagation();setList(S.list.filter(x=>x!==d.dataset.del));return}
+  if(d){e.stopPropagation();if(!confirm(d.dataset.del+' aus deiner Liste entfernen?'))return;setList(S.list.filter(x=>x!==d.dataset.del));return}
   const i=e.target.closest('[data-info]');if(i){e.stopPropagation();renderDetail(i.dataset.info);return}
   const c=e.target.closest('.card,.offrow');if(c)window.open('https://www.twitch.tv/'+c.dataset.l,'_blank','noopener')};
 $('#grid').onclick=cardClick;$('#offList').onclick=cardClick;$('#hidList').onclick=cardClick;$('#liveList').onclick=cardClick;
+document.querySelector('.side').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.offrow')){e.preventDefault();e.target.click()}});
+$('#sheet').onclick=e=>{const b=e.target.closest('[data-fav],[data-hide],[data-del]');if(!b)return;const l=openLogin;
+  if(b.dataset.fav){togglePref('fav',l);renderDetail(l)}else if(b.dataset.hide){togglePref('hidden',l);renderDetail(l)}
+  else if(confirm(l+' aus deiner Liste entfernen?')){closeP();setList(S.list.filter(x=>x!==l))}};
+$('#sideFilter').oninput=()=>render();
+// Gruppen merken; am Handy sind Offline und Ausgeblendet zuerst zu
+const folds=LS.get('sr_folds',innerWidth<=900?{offList:true,hidList:true}:{hidList:true});
+document.querySelectorAll('[data-fold]').forEach(b=>{const id=b.dataset.fold,set=()=>{$('#'+id).hidden=!!folds[id];b.setAttribute('aria-expanded',String(!folds[id]))};
+  set();b.onclick=()=>{folds[id]=!folds[id];LS.set('sr_folds',folds);set()}});
 $('#panel').onclick=e=>{if(e.target.id==='panel')closeP()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeP()});
 $('#setBtn').onclick=()=>$('#settings').hidden=!$('#settings').hidden;
@@ -523,7 +563,8 @@ loadAccount();
 
 // Start
 render();load();
-setInterval(load,60000);
+// Im Hintergrund-Tab seltener laden (Raids kommen weiter live über den Chat rein)
+let bg=0;setInterval(()=>{if(!document.hidden){bg=0;load()}else if(++bg%5===0)load()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 }
 </script>

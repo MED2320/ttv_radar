@@ -73,6 +73,32 @@ export async function saveRaid(r: { to: string; from: string; v: number; t: numb
   return a.modified
 }
 
+// Zwischenspeicher pro warmer Function-Instanz: Raids ändern sich nie, Logs werden über ihr ETag geprüft
+const raidCache = new Map<string, unknown>()
+const logCache = new Map<string, { etag: string; data: Session[] }>()
+
+/** Logs und Raids für eine Liste: zwei Übersichten statt zwei Abfragen pro Streamer, nur Geändertes neu laden */
+export async function loadHistory(list: string[]) {
+  const s = store()
+  const mine = new Set(list)
+  const [logIdx, raidIdx] = await Promise.all([s.list({ prefix: "log/" }), s.list({ prefix: "r/" })])
+  const logs: Record<string, Session[]> = Object.fromEntries(list.map((l) => [l, []]))
+  await Promise.all(logIdx.blobs.map(async ({ key, etag }) => {
+    const l = key.slice(4)
+    if (!mine.has(l)) return
+    let c = logCache.get(key)
+    if (!c || c.etag !== etag) { c = { etag, data: ((await s.get(key, { type: "json" })) as Session[] | null) ?? [] }; logCache.set(key, c) }
+    logs[l] = c.data
+  }))
+  const ids = new Map<string, string>() // jeder Raid liegt bei beiden Kanälen, einmal reicht
+  for (const { key } of raidIdx.blobs) { const [, l, id] = key.split("/"); if (mine.has(l) && !ids.has(id)) ids.set(id, key) }
+  const raids = (await Promise.all([...ids].map(async ([id, key]) => {
+    if (!raidCache.has(id)) { const r = await s.get(key, { type: "json" }); if (!r) return null; raidCache.set(id, r) }
+    return raidCache.get(id)
+  }))).filter(Boolean)
+  return { logs, raids }
+}
+
 /** Zeitbudget pro Lauf: Scheduled Functions dürfen max. 30 s laufen */
 const BUDGET_MS = 20_000
 
@@ -95,6 +121,8 @@ export async function poll(only?: string[]) {
       if (!avatars[l]) { const a = await dec("avatar/" + l); if (/^https?:/.test(a)) avatars[l] = a }
       const up = await dec("uptime/" + l)
       const ms = parseUptime(up)
+      // DecAPI meldet Störungen als Text mit Status 200: dann alten Stand behalten statt „offline“ anzuzeigen
+      if (!ms && !/offline|not found|does not exist/i.test(up)) throw new Error("DecAPI: " + up.slice(0, 80))
       if (isOff(up) || !ms) { result[l] = null }
       else {
         const [v, title, game] = await Promise.all([dec("viewercount/" + l), dec("title/" + l), dec("game/" + l)])
